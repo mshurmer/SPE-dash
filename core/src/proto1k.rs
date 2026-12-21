@@ -233,6 +233,27 @@ pub mod tests {
     }
 
     #[test]
+    fn captured_rev2_standby_reply() {
+        use crate::protocol::{Frame, Parser};
+        let reply = [
+            0xaa, 0xaa, 0xaa, 0x1e, 0xa0, 0xa0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0x21, 0x39, 0, 0, 0x71,
+            0, 0, 0x24, 0, 0, 0, 0, 0, 0, 0, 0, 0x2f,
+        ];
+        let mut parser = Parser::default();
+        let mut frames = Vec::new();
+        for chunk in reply.chunks(4) {
+            parser.push(chunk, &mut frames);
+        }
+        assert_eq!(frames.len(), 1);
+        let Frame::Status(s) = &frames[0] else { panic!("expected 1K-FA status") };
+        assert!(!s.operate && !s.tx);
+        assert_eq!(s.alarm, "N");
+        assert_eq!(s.band, "40m");
+        assert_eq!((s.input, s.tx_antenna, s.temp_upper), (2.0, 2.0, 36.0));
+    }
+
+    #[test]
     fn key_packets() {
         // The spec's own examples: OPERATE and OFF.
         assert_eq!(key_packet(key_code("operate").unwrap()), [0x55, 0x55, 0x55, 0x02, 0x10, 0x1c, 0x2c]);
