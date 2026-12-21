@@ -1,12 +1,12 @@
 //! SPE Expert 1K-FA (the original 1 kW model): its own, older protocol.
-//! Reference: SPE "EXPERT 1K-FA Communication Protocol Specifications" Rev 1.0.
+//! Reference: SPE "EXPERT 1K-FA Communication Protocol Specifications" Rev 1.0 and Rev 2.0 (pp. 9-10).
 //!
 //! 9600 baud, 8N1. Same framing as the newer models (55 55 55 CNT DATA CHK from the host,
 //! AA AA AA CNT DATA CHK from the amp, CHK = sum(DATA) & 0xFF), but:
 //!   - keys are two bytes: KEY_ON (0x10) + a key code of its own (see `key_code`);
 //!   - with the console update (RCU) off, the amp answers a key with a STATUS packet, and
 //!     RCU_OFF (0x81) is the "catch-all" request that only returns STATUS;
-//!   - STATUS is binary: AA AA AA 1E, then 30 data bytes starting with 0x80, then CHK;
+//!   - STATUS is binary: AA AA AA 1E, then 30 data bytes starting with 0x80 or 0xA0/0xA1, then CHK;
 //!   - there is no model ID, no memory bank, and power is HALF / FULL instead of L / M / H;
 //!   - in OPERATE the SWR word carries the PA gain instead: SWR comes from forward and
 //!     reverse power then.
@@ -92,15 +92,15 @@ fn swr_from_power(fwd: f64, rev: f64) -> f64 {
 }
 
 /// Decode the 30 data bytes of a STATUS packet (CNT excluded, checksum already checked).
-/// `d[0]` is 0x80; offsets below are the spec's byte numbers minus 4.
+/// `d[0]` includes the Rev 2 startup preference in bit zero; offsets below are the spec's byte numbers minus 4.
 pub fn parse_status(d: &[u8]) -> Option<Status> {
-    if d.len() != 30 || d[0] != 0x80 {
+    if d.len() != 30 || !matches!(d[0], 0x80 | 0xa0 | 0xa1) {
         return None;
     }
     let word = |i: usize| u16::from_le_bytes([d[i], d[i + 1]]) as f64;
     let flags = d[1];
     let ctx = d[2];
-    let (pa_prot, alarm_bit, full) = (flags & 0x80 != 0, flags & 0x08 != 0, flags & 0x10 != 0);
+    let (pa_prot, alarm_bit, full) = (d[0] == 0x80 && flags & 0x80 != 0, flags & 0x08 != 0, flags & 0x10 != 0);
     let (tx, operate, tune) = (flags & 0x04 != 0, flags & 0x02 != 0, flags & 0x01 != 0);
     let band_input = d[14];
     let (band_code, band) = BANDS.get((band_input >> 4) as usize).map_or(("--", "?"), |b| *b);
@@ -216,6 +216,20 @@ pub mod tests {
         assert_eq!(st.alarm_text, "AMPLIFIER PROTECTION");
         let st = parse_status(&status_packet(0x00, 0x00, 0, 0, 0, 9999, 40, 0, 0, 0, 0)[4..34]).unwrap();
         assert_eq!(st.swr_ant, 99.99);
+    }
+
+    #[test]
+    fn rev2_startup_and_temperature_scale() {
+        let mut d = [0u8; 30];
+        for code in [0xa0, 0xa1] {
+            d[0] = code;
+            d[1] = 0x80;
+            assert_eq!(parse_status(&d).unwrap().alarm, "N");
+            d[1] |= 8;
+            assert_eq!(parse_status(&d).unwrap().alarm, "X");
+        }
+        d[0] = 0xa2;
+        assert!(parse_status(&d).is_none());
     }
 
     #[test]

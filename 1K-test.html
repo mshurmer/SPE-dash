@@ -1,0 +1,48 @@
+<!doctype html><meta charset=utf-8><title>Expert 1K-FA | Link test</title>
+<style>body{background:#101c28;color:#e7f2ff;font:18px/1.6 system-ui;max-width:740px;margin:8vh auto;padding:20px}small{color:#69dfcd;letter-spacing:3px}button{background:#69dfcd;border:none;padding:14px 22px;font:bold 16px system-ui;border-radius:6px}pre{white-space:pre-wrap;background:#07111b;padding:20px;overflow-wrap:anywhere}</style>
+<small>SPE EXPERT / 9600 · 8N1</small><h1>1K-FA link test</h1>
+<p>Use desktop Chrome or Edge. Close Expert Console and SPE Dashboard. Leave the amplifier in standby with no transmission. Select only the amplifier’s serial port.</p>
+<p>This sends one RCU_OFF request, disabling automatic console updates. It sends no key presses. Copy the result below for troubleshooting.</p>
+<button id="run">Choose port and test</button><pre id="log">Waiting for port selection</pre>
+<script>
+function decode(b){
+ for(let i=0;i+35<=b.length;i++){
+ const f=b.slice(i,i+35)
+ if(f[0]!=170||f[1]!=170||f[2]!=170||f[3]!=30)continue
+ if((f.slice(4,34).reduce((a,x)=>a+x,0)&255)!=f[34])continue
+ if(![128,160,161].includes(f[4]))continue
+ return [f[4]==128?'Legacy status':'Rev 2 status',f[5]&2?'OPERATE':'STANDBY',f[5]&4?'TX':'RX',(f[20]+256*f[21])+' kHz',f[25]+' °C',f[5]&8?'ALARM flag set':'Alarm bit clear'].join(' · ')
+ }
+ return b.length?'No recognised checksum-valid status':'No reply within two seconds'
+}
+const btn=document.querySelector('#run'),out=document.querySelector('#log')
+btn.onclick=async()=>{
+ let port,r,w,t,b=[],error=''
+ btn.disabled=true
+ out.textContent='Selecting port…'
+ try{
+ if(!navigator.serial)throw Error('Web Serial unavailable. Open in Chrome or Edge.')
+ port=await navigator.serial.requestPort()
+ await port.open({baudRate:9600,flowControl:'none'})
+ r=port.readable.getReader()
+ w=port.writable.getWriter()
+ await w.write(Uint8Array.of(85,85,85,1,129,129))
+ out.textContent='Listening…'
+ t=setTimeout(()=>r.cancel().catch(()=>{}),2000)
+ while(b.length<2048){
+ const {done,value}=await r.read()
+ if(done)break
+ b.push(...value)
+ if(decode(b).includes(' kHz'))break
+ }
+ }catch(e){error=e.message}
+ finally{
+ clearTimeout(t)
+ r?.releaseLock()
+ w?.releaseLock()
+ if(port?.readable)await port.close().catch(e=>error+=e.message)
+ out.textContent=(error||decode(b))+'\nRX '+b.map(x=>x.toString(16).padStart(2,'0')).join(' ')
+ btn.disabled=false
+ }
+}
+</script>
